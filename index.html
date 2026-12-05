@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="mizan-build" content="video-gallery-20261205c">
+<meta name="mizan-build" content="security-20261205e">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ميزان — بوابة ملاك مزرعة النخيل</title>
 <meta name="description" content="بوابة ملاك مزرعة النخيل: كل مالك يشوف حسابه هو بس.">
@@ -347,11 +347,11 @@ h3.t{font-size:24px;margin-top:30px}.chart{padding:34px 12px 10px}.bars{height:1
     var rows = c ? c.map(function (r) {
       return '<div class="cred-row"><span class="cred-code">حساب ' + ar(r.code) + '</span>' +
         '<span class="cred-f"><i>اسم المستخدم</i><b dir="ltr">' + esc(r.username) + '</b><button class="btn btn-small cred-btn" data-copy="' + esc(r.username) + '">نسخ</button></span>' +
-        '<span class="cred-f"><i>كلمة المرور</i><b>' + esc(r.password) + '</b><button class="btn btn-small cred-btn" data-copy="' + esc(r.password) + '">نسخ</button></span>' +
-        '<button class="btn btn-small cred-reset" data-reset="' + esc(r.code) + '">كلمة مرور جديدة</button></div>';
+        
+        '</div>';
     }).join('') : '';
     return '<div class="admin-form creds"><h2>بيانات دخول الملاك</h2>' +
-      '<p class="hint" style="margin-top:0">كل مالك بيدخل باسم المستخدم (أو رقم حسابه) وكلمة المرور دي، وبيشوف حسابه هو بس. تغيير كلمة المرور بيلغي القديمة فورًا.</p>' +
+      '<p class="hint" style="margin-top:0">كل مالك بيدخل باسم المستخدم (أو رقم حسابه) وكلمة المرور الخاصة بيه، وبيشوف حسابه هو بس. كلمات المرور مش بتتعرض هنا.</p>' +
       (c ? rows : '<button class="btn btn-gold" id="showCreds" style="margin-top:12px">إظهار بيانات الدخول</button>') +
       '<div id="credMsg"></div></div>';
   }
@@ -365,14 +365,8 @@ h3.t{font-size:24px;margin-top:30px}.chart{padding:34px 12px 10px}.bars{height:1
       (admin ? addEntryHtml(a.code) : myLoginHtml(a)) + '</div>';
   }
 
-  function myLoginHtml(a) {
-    if (!state.mine) return '';
-    return '<div class="admin-form creds mine"><h2>بيانات دخولي</h2>' +
-      '<p class="hint" style="margin-top:0">دي بيانات دخولك للبوابة. محدش غيرك بيشوفها، ومتشاركهاش مع حد.</p>' +
-      '<div class="cred-row"><span class="cred-f"><i>رقم الحساب</i><b>' + ar(a.code) + '</b></span>' +
-      '<span class="cred-f"><i>اسم المستخدم</i><b dir="ltr">' + esc(state.username || a.code) + '</b><button class="btn btn-small cred-btn" data-copy="' + esc(state.username || a.code) + '">نسخ</button></span>' +
-      '<span class="cred-f"><i>كلمة المرور</i><b>' + esc(state.mine) + '</b><button class="btn btn-small cred-btn" data-copy="' + esc(state.mine) + '">نسخ</button></span></div></div>';
-  }
+  function myLoginHtml(a) { return ''; }
+
 
   function addEntryHtml(code) {
     var today = new Date().toISOString().slice(0, 10);
@@ -531,13 +525,28 @@ h3.t{font-size:24px;margin-top:30px}.chart{padding:34px 12px 10px}.bars{height:1
     if (box) box.innerHTML = '<p class="error">' + esc(msg) + '</p>';
   }
 
+  function guardLogin(input, password) {
+    return rpc('mizan_login_guard', { p_username: String(input || ''), p_password: String(password || '') }, ANON);
+  }
+
+  function signInGuarded(input, password) {
+    return guardLogin(input, password).then(function (g) {
+      if (!g || !g.ok) {
+        var e2 = new Error(g && g.reason === 'locked' ? 'locked' : 'bad-credentials');
+        e2.waitMin = g && g.retry_after ? Math.ceil(g.retry_after / 60) : 15;
+        throw e2;
+      }
+      return resolveLogin(input).then(function (em) { return signIn(em, password); });
+    });
+  }
+
   function submitLogin() {
     var email = (el('email') || {}).value || '';
     var password = (el('password') || {}).value || '';
     if (!email.trim() || !password) { showError('loginMsg', 'اكتب اسم المستخدم وكلمة المرور.'); return; }
     var btn = el('doLogin');
     if (btn) { btn.disabled = true; btn.textContent = 'بيدخل…'; }
-    resolveLogin(email).then(function (em) { return signIn(em, password); }).then(function (d) {
+    signInGuarded(email, password).then(function (d) {
       var s = { access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at };
       saveSession(s);
       state.session = s;
@@ -547,7 +556,8 @@ h3.t{font-size:24px;margin-top:30px}.chart{padding:34px 12px 10px}.bars{height:1
         return me.role === 'admin' ? loadList() : loadOwn();
       });
     }).catch(function (e) {
-      if (e && e.message === 'bad-credentials') { showError('loginMsg', 'اسم المستخدم أو كلمة المرور مش صح.'); }
+      if (e && e.message === 'locked') { showError('loginMsg', 'تم قفل الدخول مؤقتًا بعد ٥ محاولات غلط. جرّب تاني بعد ' + (e.waitMin || 15) + ' دقيقة.'); }
+      else if (e && e.message === 'bad-credentials') { showError('loginMsg', 'اسم المستخدم أو كلمة المرور مش صح.'); }
       else { showError('loginMsg', 'مش قادر أوصل للسيرفر. جرّب تاني.'); }
       var b = el('doLogin');
       if (b) { b.disabled = false; b.textContent = 'دخول'; }
@@ -573,10 +583,6 @@ h3.t{font-size:24px;margin-top:30px}.chart{padding:34px 12px 10px}.bars{height:1
       state.mine = null; state.username = null;
       render();
       rpc('mizan_my_username', {}, state.session.access_token).then(function (u) { if (u && state.role !== 'admin') { state.username = u; render(); } }).catch(function () {});
-      fetch(SB + '/rest/v1/mizan_creds?select=password', { headers: authHeaders(state.session.access_token) })
-        .then(function (r) { return r.ok ? r.json() : []; })
-        .then(function (rows) { if (rows && rows.length === 1 && state.role !== 'admin') { state.mine = rows[0].password; render(); } })
-        .catch(function () {});
     });
   }
 
@@ -589,7 +595,7 @@ h3.t{font-size:24px;margin-top:30px}.chart{padding:34px 12px 10px}.bars{height:1
   }
 
   function handleAuthError(e) {
-    if (e && e.auth) {
+    if (e && (e.auth || e.message === 'session_expired')) {
       clearSession();
       state.session = null;
       state.role = '';
